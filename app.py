@@ -68,15 +68,18 @@ PRINCIPAL_CHAT_ID = os.getenv("PRINCIPAL_CHAT_ID", "").strip()
 
 ESCALATION_MINUTES = int(os.getenv("ESCALATION_MINUTES", "15"))
 
-# Optional security: set this in Render ENV and in setWebhook secret_token too
+# Optional security for Telegram webhook (matches Telegram's secret_token header)
 ADMIN_WEBHOOK_SECRET = os.getenv("ADMIN_WEBHOOK_SECRET", "").strip()
 
-# Your public base URL (Render will give it). Example: https://schoolops-xyz.onrender.com
+# Your Render URL (optional, but useful for QR generation later)
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").strip()
 
+# ✅ Dashboard protection PIN: Admin/Principal require ?key=PIN
+# Set in Render ENV. Example: DASHBOARD_KEY=4829
+DASHBOARD_KEY = os.getenv("DASHBOARD_KEY", "").strip()
+
 # --------------------------
-# DATA STORAGE (JSON) - for 1 school pilot OK
-# For long-term scaling, switch to Postgres later.
+# DATA STORAGE (JSON)
 # --------------------------
 DATA_FILE = "data/issues.json"
 
@@ -112,6 +115,39 @@ def minutes_between(a: str, b: str):
     return int((db - da).total_seconds() // 60)
 
 # --------------------------
+# DASHBOARD ACCESS GUARD
+# --------------------------
+def require_dashboard_key():
+    """
+    If DASHBOARD_KEY is set, admin/principal pages require ?key=... to match.
+    If DASHBOARD_KEY is empty, we allow access (not recommended for production).
+    """
+    if not DASHBOARD_KEY:
+        return None
+
+    key = request.args.get("key", "").strip()
+    if key != DASHBOARD_KEY:
+        return page(
+            "Access denied",
+            """
+            <div class="row justify-content-center">
+              <div class="col-lg-7">
+                <div class="card shadow-soft p-4">
+                  <h3 class="mb-2">⛔ Access denied</h3>
+                  <div class="text-secondary">This page is for school management only.</div>
+                </div>
+              </div>
+            </div>
+            """,
+            nav=False
+        ), 403
+    return None
+
+def key_qs():
+    """Convenience: keep key in admin/principal links."""
+    return request.args.get("key", "").strip()
+
+# --------------------------
 # TELEGRAM HELPERS
 # --------------------------
 def tg_api(bot_token: str, method: str, payload: dict):
@@ -139,7 +175,6 @@ def admin_issue_text(issue: dict) -> str:
     return "\n".join(lines)
 
 def admin_keyboard_for(issue: dict):
-    # Inline keyboard depends on status
     if issue["status"] == "NEW":
         return {"inline_keyboard": [[
             {"text": "Assign ✅", "callback_data": f"A:{issue['id']}"},
@@ -154,7 +189,6 @@ def admin_keyboard_for(issue: dict):
 def tg_send_admin_issue(issue: dict):
     if not (ADMIN_BOT_TOKEN and AO_CHAT_ID):
         return
-
     payload = {
         "chat_id": AO_CHAT_ID,
         "text": admin_issue_text(issue),
@@ -170,7 +204,22 @@ def tg_send_principal(text: str):
 # --------------------------
 # UI HELPERS
 # --------------------------
-def page(title, body):
+def page(title, body, nav=True):
+    nav_html = ""
+    if nav:
+        nav_html = """
+  <nav class="navbar navbar-expand-lg bg-white border-bottom">
+    <div class="container">
+      <a class="navbar-brand fw-semibold" href="/">🏫 SchoolOps</a>
+      <div class="d-flex gap-2">
+        <a class="btn btn-outline-primary btn-sm" href="/admin">Admin</a>
+        <a class="btn btn-outline-dark btn-sm" href="/principal">Principal</a>
+        <a class="btn btn-outline-secondary btn-sm" href="/locations">Locations</a>
+      </div>
+    </div>
+  </nav>
+"""
+
     return f"""
 <!doctype html>
 <html>
@@ -189,17 +238,7 @@ def page(title, body):
   </style>
 </head>
 <body>
-  <nav class="navbar navbar-expand-lg bg-white border-bottom">
-    <div class="container">
-      <a class="navbar-brand fw-semibold" href="/">🏫 SchoolOps</a>
-      <div class="d-flex gap-2">
-        <a class="btn btn-outline-primary btn-sm" href="/admin">Admin</a>
-        <a class="btn btn-outline-dark btn-sm" href="/principal">Principal</a>
-        <a class="btn btn-outline-secondary btn-sm" href="/locations">Locations</a>
-      </div>
-    </div>
-  </nav>
-
+  {nav_html}
   <main class="container my-4">
     {body}
   </main>
@@ -221,6 +260,7 @@ def status_badge(status):
 # --------------------------
 @app.get("/")
 def home():
+    # Home is management-facing (nav ON)
     sample_links = list(LOCATIONS.items())[:10]
     links = "".join([
         f'<li class="list-group-item d-flex justify-content-between align-items-center">'
@@ -236,13 +276,8 @@ def home():
       <p class="text-secondary mb-3">
         Teachers report issues via QR. Admin assigns/resolves. Principal gets reports and escalations.
       </p>
-      <div class="d-flex flex-wrap gap-2">
-        <a class="btn btn-primary" href="/locations">View all Locations</a>
-        <a class="btn btn-outline-primary" href="/admin">Admin Dashboard</a>
-        <a class="btn btn-outline-dark" href="/principal">Principal Dashboard</a>
-      </div>
-      <div class="text-secondary small mt-3">
-        Tip: For 24×7 use, deploy to Render and set Telegram webhook (no bot.py).
+      <div class="text-secondary small">
+        Teacher pages hide all admin links & navbar.
       </div>
     </div>
   </div>
@@ -255,10 +290,11 @@ def home():
   </div>
 </div>
 """
-    return page("SchoolOps", body)
+    return page("SchoolOps", body, nav=True)
 
 @app.get("/locations")
 def list_locations():
+    # Keep this management-facing for now (nav ON)
     rows = ""
     for code, name in sorted(LOCATIONS.items(), key=lambda x: x[1].lower()):
         rows += f"""
@@ -280,13 +316,13 @@ def list_locations():
   </div>
 </div>
 """
-    return page("Locations", body)
+    return page("Locations", body, nav=True)
 
 @app.get("/l/<code>")
 def location_page(code):
     location_name = LOCATIONS.get(code)
     if not location_name:
-        return page("Invalid", '<div class="alert alert-danger">Invalid location code.</div>'), 404
+        return page("Invalid", '<div class="alert alert-danger">Invalid location code.</div>', nav=False), 404
 
     options = "\n".join([f"<option value='{t}'></option>" for t in TEACHERS])
 
@@ -297,7 +333,7 @@ def location_page(code):
       <div class="d-flex justify-content-between align-items-start">
         <div>
           <h3 class="mb-1">📍 {location_name}</h3>
-          <div class="text-secondary">Scan QR → report issue in 10 seconds ✅</div>
+          <div class="text-secondary">Report issue in 10 seconds ✅</div>
         </div>
         <span class="badge bg-light text-dark border">Teacher</span>
       </div>
@@ -323,14 +359,18 @@ def location_page(code):
 
         <div class="d-flex gap-2 mt-4">
           <button class="btn btn-primary btn-lg" type="submit">Submit ✅</button>
-          <a class="btn btn-outline-secondary btn-lg" href="/">Back</a>
         </div>
       </form>
+
+      <div class="text-secondary small mt-3">
+        Your report goes to Admin Office instantly.
+      </div>
     </div>
   </div>
 </div>
 """
-    return page(location_name, body)
+    # ✅ Teacher page: nav OFF
+    return page(location_name, body, nav=False)
 
 @app.post("/submit")
 def submit_issue():
@@ -340,9 +380,9 @@ def submit_issue():
     teacher_name = request.form.get("teacher_name", "").strip()
 
     if not issue_text:
-        return page("Error", '<div class="alert alert-danger">Issue text is required.</div>'), 400
+        return page("Error", '<div class="alert alert-danger">Issue text is required.</div>', nav=False), 400
     if teacher_name not in TEACHERS:
-        return page("Error", '<div class="alert alert-danger">Please select a valid teacher name.</div>'), 400
+        return page("Error", '<div class="alert alert-danger">Please select a valid teacher name.</div>', nav=False), 400
 
     issues = load_issues()
     new_id = (max([i["id"] for i in issues], default=0) + 1) if issues else 1
@@ -363,35 +403,41 @@ def submit_issue():
     issues.insert(0, issue)
     save_issues(issues)
 
-    # Send Admin Telegram with buttons (webhook handles clicks)
     tg_send_admin_issue(issue)
 
     body = f"""
 <div class="row justify-content-center">
   <div class="col-lg-7">
-    <div class="card shadow-soft p-4">
-      <h3 class="mb-2">✅ Submitted!</h3>
-      <div class="text-secondary mb-3">Admin has been notified.</div>
+    <div class="card shadow-soft p-4 text-center">
+      <h3 class="mb-2">✅ Complaint Submitted</h3>
+      <div class="text-secondary mb-3">Admin Office has been notified.</div>
 
-      <div class="border rounded-3 p-3 bg-white">
+      <div class="border rounded-3 p-3 bg-white text-start">
         <div><span class="text-secondary">Location:</span> <b>{location_name}</b></div>
         <div><span class="text-secondary">Issue:</span> <b>{issue_text}</b></div>
         <div><span class="text-secondary">Teacher:</span> <b>{teacher_name}</b></div>
         <div><span class="text-secondary">Ticket:</span> <span class="mono">#{new_id}</span></div>
       </div>
 
-      <div class="d-flex gap-2 mt-4">
-        <a class="btn btn-outline-primary" href="/l/{location_code}">Submit another</a>
-        <a class="btn btn-primary" href="/admin">Go to Admin</a>
+      <div class="d-flex justify-content-center gap-2 mt-4">
+        <a class="btn btn-outline-primary" href="/l/{location_code}">Submit another issue</a>
       </div>
     </div>
   </div>
 </div>
 """
-    return page("Submitted", body)
+    # ✅ Teacher success page: nav OFF, no “Go to Admin”
+    return page("Submitted", body, nav=False)
 
+# --------------------------
+# ADMIN (PROTECTED)
+# --------------------------
 @app.get("/admin")
 def admin_dashboard():
+    guard = require_dashboard_key()
+    if guard:
+        return guard
+
     issues = load_issues()
     check_escalations(issues)
 
@@ -399,9 +445,9 @@ def admin_dashboard():
     for i in issues:
         actions = ""
         if i["status"] == "NEW":
-            actions = f'<a class="btn btn-sm btn-outline-primary" href="/admin/assign/{i["id"]}">Assign</a>'
+            actions = f'<a class="btn btn-sm btn-outline-primary" href="/admin/assign/{i["id"]}?key={key_qs()}">Assign</a>'
         elif i["status"] == "ASSIGNED":
-            actions = f'<a class="btn btn-sm btn-success" href="/admin/resolve/{i["id"]}">Resolve</a>'
+            actions = f'<a class="btn btn-sm btn-success" href="/admin/resolve/{i["id"]}?key={key_qs()}">Resolve</a>'
 
         rows += f"""
 <tr>
@@ -425,8 +471,8 @@ def admin_dashboard():
       <div class="text-secondary">Assign and resolve issues quickly.</div>
     </div>
     <div class="d-flex gap-2">
-      <a class="btn btn-outline-secondary" href="/admin">Refresh</a>
-      <a class="btn btn-outline-danger" href="/admin/clear" onclick="return confirm('Clear ALL issues?');">Clear All</a>
+      <a class="btn btn-outline-secondary" href="/admin?key={key_qs()}">Refresh</a>
+      <a class="btn btn-outline-danger" href="/admin/clear?key={key_qs()}" onclick="return confirm('Clear ALL issues?');">Clear All</a>
     </div>
   </div>
 
@@ -449,10 +495,14 @@ def admin_dashboard():
   </div>
 </div>
 """
-    return page("Admin", body)
+    return page("Admin", body, nav=True)
 
 @app.get("/admin/assign/<int:issue_id>")
 def admin_assign(issue_id):
+    guard = require_dashboard_key()
+    if guard:
+        return guard
+
     issues = load_issues()
     updated = None
     for i in issues:
@@ -463,10 +513,14 @@ def admin_assign(issue_id):
             break
     if updated:
         save_issues(issues)
-    return redirect(url_for("admin_dashboard"))
+    return redirect(url_for("admin_dashboard", key=key_qs()))
 
 @app.get("/admin/resolve/<int:issue_id>")
 def admin_resolve(issue_id):
+    guard = require_dashboard_key()
+    if guard:
+        return guard
+
     issues = load_issues()
     updated = None
     for i in issues:
@@ -479,15 +533,19 @@ def admin_resolve(issue_id):
             break
     if updated:
         save_issues(issues)
-    return redirect(url_for("admin_dashboard"))
+    return redirect(url_for("admin_dashboard", key=key_qs()))
 
 @app.get("/admin/clear")
 def admin_clear():
+    guard = require_dashboard_key()
+    if guard:
+        return guard
+
     save_issues([])
-    return redirect(url_for("admin_dashboard"))
+    return redirect(url_for("admin_dashboard", key=key_qs()))
 
 # --------------------------
-# PRINCIPAL DASHBOARD
+# PRINCIPAL (PROTECTED)
 # --------------------------
 def filter_by_days(issues, days):
     cutoff = datetime.now() - timedelta(days=days)
@@ -533,6 +591,10 @@ def compute_stats(issues):
 
 @app.get("/principal")
 def principal_dashboard():
+    guard = require_dashboard_key()
+    if guard:
+        return guard
+
     issues = load_issues()
     last_7 = filter_by_days(issues, 7)
     last_30 = filter_by_days(issues, 30)
@@ -554,7 +616,7 @@ def principal_dashboard():
       <div class="d-flex justify-content-between"><span>Avg assign (mins)</span><b>{s7["avg_assign"]}</b></div>
       <div class="d-flex justify-content-between"><span>Avg resolve (mins)</span><b>{s7["avg_resolve"]}</b></div>
       <hr>
-      <a class="btn btn-outline-dark w-100" href="/principal/report.csv?days=7">Download CSV (7 days)</a>
+      <a class="btn btn-outline-dark w-100" href="/principal/report.csv?days=7&key={key_qs()}">Download CSV (7 days)</a>
     </div>
 
     <div class="card shadow-soft p-4 mt-3">
@@ -563,7 +625,7 @@ def principal_dashboard():
       <div class="d-flex justify-content-between"><span>Avg assign (mins)</span><b>{s30["avg_assign"]}</b></div>
       <div class="d-flex justify-content-between"><span>Avg resolve (mins)</span><b>{s30["avg_resolve"]}</b></div>
       <hr>
-      <a class="btn btn-primary w-100" href="/principal/report.csv?days=30">Download CSV (30 days)</a>
+      <a class="btn btn-primary w-100" href="/principal/report.csv?days=30&key={key_qs()}">Download CSV (30 days)</a>
     </div>
   </div>
 
@@ -599,10 +661,14 @@ def principal_dashboard():
   }});
 </script>
 """
-    return page("Principal", body)
+    return page("Principal", body, nav=True)
 
 @app.get("/principal/report.csv")
 def principal_report_csv():
+    guard = require_dashboard_key()
+    if guard:
+        return guard
+
     days = int(request.args.get("days", "30"))
     issues = filter_by_days(load_issues(), days)
 
@@ -657,7 +723,6 @@ def tg_admin_webhook_get():
 
 @app.post("/tg/admin_webhook")
 def tg_admin_webhook_post():
-    # Optional verification using Telegram secret token header
     if ADMIN_WEBHOOK_SECRET:
         secret_hdr = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
         if secret_hdr != ADMIN_WEBHOOK_SECRET:
@@ -665,7 +730,6 @@ def tg_admin_webhook_post():
 
     upd = request.get_json(silent=True) or {}
 
-    # Handle button clicks
     if "callback_query" in upd:
         cq = upd["callback_query"]
         data = cq.get("data", "")
@@ -675,7 +739,6 @@ def tg_admin_webhook_post():
         chat_id = str(msg_obj.get("chat", {}).get("id", ""))
         message_id = msg_obj.get("message_id")
 
-        # Only allow AO chat to operate buttons
         if AO_CHAT_ID and chat_id != str(AO_CHAT_ID):
             tg_api(ADMIN_BOT_TOKEN, "answerCallbackQuery", {
                 "callback_query_id": callback_id,
@@ -684,7 +747,6 @@ def tg_admin_webhook_post():
             })
             return {"ok": True}
 
-        # Parse action
         try:
             action, sid = data.split(":")
             issue_id = int(sid)
@@ -712,19 +774,17 @@ def tg_admin_webhook_post():
                     i["resolved_at"] = now_str()
                     updated = i
                 else:
-                    updated = i  # still show current state
+                    updated = i
                 break
 
         if updated:
             save_issues(issues)
 
-            # Acknowledge click
             tg_api(ADMIN_BOT_TOKEN, "answerCallbackQuery", {
                 "callback_query_id": callback_id,
                 "text": f"Issue #{issue_id} updated ✅"
             })
 
-            # Edit the SAME telegram message to show new status + buttons
             tg_api(ADMIN_BOT_TOKEN, "editMessageText", {
                 "chat_id": chat_id,
                 "message_id": message_id,
