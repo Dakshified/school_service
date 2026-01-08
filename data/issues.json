@@ -1,0 +1,72 @@
+[
+  {
+    "id": 6,
+    "location_code": "chess_room",
+    "location_name": "chess room",
+    "issue_text": "fan not working",
+    "teacher_name": "Mr Shubham Kamble",
+    "status": "RESOLVED",
+    "created_at": "2026-01-06 21:30:07",
+    "assigned_at": "2026-01-06 21:30:38",
+    "resolved_at": "2026-01-06 21:32:04",
+    "escalated": false
+  },
+  {
+    "id": 5,
+    "location_code": "canteen",
+    "location_name": "canteen",
+    "issue_text": "chutney spillage",
+    "teacher_name": "Mr Shubham Kamble",
+    "status": "ASSIGNED",
+    "created_at": "2026-01-06 20:59:41",
+    "assigned_at": "2026-01-06 20:59:52",
+    "resolved_at": "",
+    "escalated": false
+  },
+  {
+    "id": 4,
+    "location_code": "senior_kg_classroom",
+    "location_name": "Senior KG classroom",
+    "issue_text": "water spillage",
+    "teacher_name": "Ms. Payal Borage",
+    "status": "NEW",
+    "created_at": "2026-01-06 20:55:25",
+    "assigned_at": "",
+    "resolved_at": "",
+    "escalated": true
+  },
+  {
+    "id": 3,
+    "location_code": "children_with_special_need_washroom_boys_top",
+    "location_name": "Children with special need washroom boys top",
+    "issue_text": "floor dirty",
+    "teacher_name": "Ms. Swati Pande",
+    "status": "NEW",
+    "created_at": "2026-01-06 20:45:26",
+    "assigned_at": "",
+    "resolved_at": "",
+    "escalated": true
+  },
+  {
+    "id": 2,
+    "location_code": "science_lab",
+    "location_name": "Science lab",
+    "issue_text": "need red marker",
+    "teacher_name": "Ms Shalini Verma",
+    "status": "RESOLVED",
+    "created_at": "2026-01-06 19:35:35",
+    "assigned_at": "2026-01-06 19:35:42",
+    "resolved_at": "2026-01-06 19:35:43"
+  },
+  {
+    "id": 1,
+    "location_code": "class_1",
+    "location_name": "class 1",
+    "issue_text": "need red marker",
+    "teacher_name": "Ms Mandira Ghaywat",
+    "status": "RESOLVED",
+    "created_at": "2026-01-06 19:32:31",
+    "assigned_at": "2026-01-06 19:35:40",
+    "resolved_at": "2026-01-06 19:35:41"
+  }
+]
